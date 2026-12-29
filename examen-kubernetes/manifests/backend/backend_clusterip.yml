@@ -3,11 +3,14 @@ kind: Service
 metadata:
   name: backend-service
   namespace: todolist
+  labels:
+    app: backend # sélectionné par le ServiceMonitor
 spec:
   type: ClusterIP
   selector:
     app: backend
   ports:
-    - protocol: TCP
+    - name: http # référencé par le ServiceMonitor
+      protocol: TCP
       port: 80
       targetPort: 8000
