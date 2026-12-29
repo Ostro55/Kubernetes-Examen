@@ -1,0 +1,83 @@
+# Valeurs du chart fluent/fluent-bit
+# Prérequis : kubectl apply -f manifests/logging/fluent-bit-custom-parsers.yml
+# Installation :
+#   helm upgrade --install fluent-bit fluent/fluent-bit -n logging -f manifests/logging/fluentbit-values.yml
+
+# Un pod sur chaque nœud, y compris ceux avec des taints
+tolerations:
+  - operator: Exists
+
+# Montage des parsers personnalisés (ConfigMap créé à part)
+extraVolumes:
+  - name: todolist-parsers
+    configMap:
+      name: fluent-bit-custom-parsers
+
+extraVolumeMounts:
+  - name: todolist-parsers
+    mountPath: /fluent-bit/etc/todolist
+
+config:
+  service: |
+    [SERVICE]
+        Daemon        Off
+        Flush         1
+        Log_Level     info
+        Parsers_File  /fluent-bit/etc/parsers.conf
+        Parsers_File  /fluent-bit/etc/todolist/custom_parsers.conf
+        HTTP_Server   On
+        HTTP_Listen   0.0.0.0
+        HTTP_Port     2020
+        Health_Check  On
+
+  # Seuls les logs du namespace todolist sont lus
+  inputs: |
+    [INPUT]
+        Name              tail
+        Path              /var/log/containers/*_todolist_*.log
+        multiline.parser  docker, cri
+        Tag               kube.*
+        DB                /var/log/flb_kube.db
+        Mem_Buf_Limit     50MB
+        Skip_Long_Lines   On
+
+  filters: |
+    [FILTER]
+        Name       kubernetes
+        Match      kube.*
+        Merge_Log  On
+        Keep_Log   Off
+
+    [FILTER]
+        Name   rewrite_tag
+        Match  kube.*
+        Rule   $kubernetes['container_name'] ^backend$  todolist.backend  false
+        Rule   $kubernetes['container_name'] ^frontend$ todolist.frontend false
+
+    [FILTER]
+        Name          parser
+        Match         todolist.backend
+        Key_Name      log
+        Parser        uvicorn_access
+        Reserve_Data  On
+        Preserve_Key  On
+
+    [FILTER]
+        Name          parser
+        Match         todolist.frontend
+        Key_Name      log
+        Parser        nginx_access
+        Reserve_Data  On
+        Preserve_Key  On
+
+  outputs: |
+    [OUTPUT]
+        Name                opensearch
+        Match               todolist.*
+        Host                opensearch-cluster-master
+        Port                9200
+        Logstash_Format     On
+        Logstash_Prefix     todolist
+        Replace_Dots        On
+        Suppress_Type_Name  On
+        Retry_Limit         False
